@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "."
+      ]
+    },
+    "local_demo": {
+      "command": "./my-mcp-server.exe",
+      "args": [],
+      "env": {
+        "LOG_LEVEL": "info"
+      }
+    }
+  }
+}

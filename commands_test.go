@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"phi-agent-code/internal/api"
 	"phi-agent-code/internal/compact"
 	"phi-agent-code/internal/provider"
+	"phi-agent-code/internal/tool"
 )
 
 func captureCommandStdout(t *testing.T, fn func()) string {
@@ -388,3 +390,45 @@ func TestFormatUsageStatus(t *testing.T) {
 	}
 }
 
+// TestInitMCPServers verifies graceful boot behavior when mcp.json is missing,
+// malformed, or declares broken servers without aborting harness startup.
+func TestInitMCPServers(t *testing.T) {
+	tempDir := t.TempDir()
+	registry := tool.NewToolRegistry()
+
+	// Missing mcp.json returns nil manager without error.
+	if missingManager := initMCPServers(filepath.Join(tempDir, "missing.json"), registry); missingManager != nil {
+		t.Errorf("expected nil manager when mcp.json is missing")
+	}
+
+	// Malformed JSON warns gracefully and returns nil manager.
+	badConfigPath := filepath.Join(tempDir, "bad.json")
+	if writeErr := os.WriteFile(badConfigPath, []byte(`{"mcpServers": {`), 0644); writeErr != nil {
+		t.Fatalf("failed writing bad mcp config: %v", writeErr)
+	}
+	if badManager := initMCPServers(badConfigPath, registry); badManager != nil {
+		t.Errorf("expected nil manager on malformed mcp.json")
+	}
+
+	// Empty server map skips client creation cleanly.
+	emptyConfigPath := filepath.Join(tempDir, "empty.json")
+	if writeErr := os.WriteFile(emptyConfigPath, []byte(`{"mcpServers":{}}`), 0644); writeErr != nil {
+		t.Fatalf("failed writing empty mcp config: %v", writeErr)
+	}
+	if emptyManager := initMCPServers(emptyConfigPath, registry); emptyManager != nil {
+		t.Errorf("expected nil manager when mcpServers is empty")
+	}
+
+	// Failing server entry returns an initialized manager whose Close() succeeds cleanly.
+	failingConfigPath := filepath.Join(tempDir, "failing.json")
+	if writeErr := os.WriteFile(failingConfigPath, []byte(`{"mcpServers":{"bad":{"command":"missing-mcp-bin-xyz"}}}`), 0644); writeErr != nil {
+		t.Fatalf("failed writing failing mcp config: %v", writeErr)
+	}
+	failingManager := initMCPServers(failingConfigPath, registry)
+	if failingManager == nil {
+		t.Fatalf("expected non-nil manager when servers are configured")
+	}
+	if closeErr := failingManager.Close(); closeErr != nil {
+		t.Errorf("expected clean Close() on manager, got %v", closeErr)
+	}
+}
