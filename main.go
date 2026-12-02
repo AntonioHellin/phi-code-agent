@@ -13,6 +13,7 @@ import (
 
 	"phi-agent-code/internal/agent"
 	"phi-agent-code/internal/compact"
+	"phi-agent-code/internal/mcp"
 	"phi-agent-code/internal/permission"
 	"phi-agent-code/internal/provider"
 	"phi-agent-code/internal/tool"
@@ -127,6 +128,28 @@ func formatUsageStatus() string {
 	return line
 }
 
+// initMCPServers loads optional mcp.json configuration, connects configured MCP servers with a
+// bounded startup timeout, and registers discovered tools into registry without aborting on failure.
+func initMCPServers(configPath string, registry *tool.Registry) *mcp.Manager {
+	mcpCfg, loadErr := mcp.LoadConfig(configPath)
+	if loadErr != nil {
+		fmt.Fprintf(os.Stderr, "mcp config warning: %v\n", loadErr)
+		return nil
+	}
+	if len(mcpCfg.MCPServers) == 0 {
+		return nil
+	}
+
+	mcpManager := mcp.NewManager()
+	connectCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	for _, connectErr := range mcpManager.ConnectConfig(connectCtx, mcpCfg, registry) {
+		fmt.Fprintf(os.Stderr, "mcp server warning: %v\n", connectErr)
+	}
+	return mcpManager
+}
+
 func main() {
 	providerFlag := flag.String("provider", "gemini", "LLM provider backend: gemini (default), anthropic, ollama, mock")
 	modelFlag := flag.String("model", "", "Override active model ID for the selected provider")
@@ -193,6 +216,15 @@ func main() {
 		_, err := rootAgent.Run(ctx, input)
 		app.SetUsageStatus(formatUsageStatus())
 		return err
+	}
+
+	// Connect optional external MCP tool servers before creating the TUI pipe and root agent.
+	if mcpManager := initMCPServers("mcp.json", tool.DefaultRegistry); mcpManager != nil {
+		defer func() {
+			if closeErr := mcpManager.Close(); closeErr != nil {
+				fmt.Fprintf(os.Stderr, "mcp shutdown warning: %v\n", closeErr)
+			}
+		}()
 	}
 
 	// Initialize the full TUI with integrated banner and startup light sweep animation
